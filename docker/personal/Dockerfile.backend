@@ -1,0 +1,5 @@
+# PERSONAL FORK: the official backend image with this fork's jar.
+# Build the jar first: see docker/personal/build.sh.
+FROM penpotapp/backend:2.18.7
+COPY --chown=penpot:penpot backend/target/penpot.jar /opt/penpot/backend/penpot.jar
+RUN echo "2.18.7-personal" > /opt/penpot/backend/version.txt

@@ -255,6 +255,41 @@
            (let [elapsed (ct/diff modified-at (ct/now))]
              (neg? (compare default-renewal-max-age elapsed))))))
 
+;; PERSONAL FORK: a single-user local install signs in by itself. With
+;; PENPOT_AUTO_LOGIN_EMAIL set, a request without a valid session gets a
+;; new one for that profile, and its cookie, so the login page never shows.
+
+(def ^:private sql:auto-login-profile
+  "select id from profile where email = ? and deleted_at is null")
+
+(defn- auto-login-profile-id
+  [cfg]
+  (when-let [email (cf/get :auto-login-email)]
+    (:id (db/exec-one! cfg [sql:auto-login-profile (.toLowerCase ^String email)]))))
+
+(defn- handle-with-session
+  "Runs the handler as the session's profile."
+  [handler request session]
+  (let [request (cond-> request
+                  (some? session)
+                  (-> (assoc ::profile-id (:profile-id session))
+                      (assoc ::session session)))]
+    (binding [ct/*clock* (clock/get-clock (:profile-id session))]
+      (handler request))))
+
+(defn- handle-anonymous
+  "No valid session: the auto-login profile's, when configured; anonymous otherwise."
+  [handler cfg manager request]
+  (if-let [profile-id (auto-login-profile-id cfg)]
+    (let [session (->> {:user-agent (yreq/get-header request "user-agent")
+                        :profile-id profile-id}
+                       (create-session manager)
+                       (assign-token cfg))]
+      (l/trc :hint "auto-login" :profile-id (str profile-id))
+      (-> (handle-with-session handler request session)
+          (assign-session-cookie session)))
+    (handler request)))
+
 (defn- wrap-authz
   [handler {:keys [::manager] :as cfg}]
   (assert (manager? manager) "expected valid session manager")
@@ -267,24 +302,16 @@
                 ;; BACKWARD COMPATIBILITY WITH OLD TOKENS
                 0 (read-session manager token)
                 1 (some->> (:sid claims) (read-session manager))
-                nil)
-
-              request
-              (cond-> request
-                (some? session)
-                (-> (assoc ::profile-id (:profile-id session))
-                    (assoc ::session session)))
-
-              response
-              (binding [ct/*clock* (clock/get-clock (:profile-id session))]
-                (handler request))]
-
-          (if (and session (renew-session? session))
-            (let [session (->> session
-                               (update-session manager)
-                               (assign-token cfg))]
-              (assign-session-cookie response session))
-            response))
+                nil)]
+          (if (nil? session)
+            (handle-anonymous handler cfg manager request)
+            (let [response (handle-with-session handler request session)]
+              (if (renew-session? session)
+                (let [session (->> session
+                                   (update-session manager)
+                                   (assign-token cfg))]
+                  (assign-session-cookie response session))
+                response))))
 
         (= type :bearer)
         (let [session (case (:ver metadata)
@@ -299,7 +326,7 @@
           (handler request))
 
         :else
-        (handler request)))))
+        (handle-anonymous handler cfg manager request)))))
 
 (def authz
   {:name ::authz

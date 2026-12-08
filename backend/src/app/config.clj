@@ -106,6 +106,8 @@
    [:map {:title "config"}
     [:flags {:optional true} [::sm/set :string]]
     [:admins {:optional true} [::sm/set ::sm/email]]
+    ;; PERSONAL FORK: the profile every request without a session signs in as.
+    [:auto-login-email {:optional true} ::sm/email]
     [:secret-key {:optional true} :string]
 
     [:tenant {:optional false} :string]
