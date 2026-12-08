@@ -303,7 +303,8 @@
                 0 (read-session manager token)
                 1 (some->> (:sid claims) (read-session manager))
                 nil)]
-          (if (nil? session)
+          ;; A stale or unknown cookie can read as a session without a profile.
+          (if (nil? (:profile-id session))
             (handle-anonymous handler cfg manager request)
             (let [response (handle-with-session handler request session)]
               (if (renew-session? session)
